@@ -1,0 +1,856 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>中文學習卡 - 為越南學習者設計的智能中文學習工具</title>
+    <meta name="description" content="專為越南人設計的中文學習卡片工具，使用AI生成個性化學習內容，支持繁體中文和拼音。">
+    <meta name="keywords" content="中文學習, 越南人學中文, 學習卡, 繁體中文, 拼音, AI學習">
+    
+    <!-- Open Graph / Facebook -->
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://chinese-flashcards.app/">
+    <meta property="og:title" content="中文學習卡 - 智能中文學習工具">
+    <meta property="og:description" content="專為越南學習者設計的中文學習卡片，AI驅動的個性化學習體驗">
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script>
+    
+    <style>
+        /* Custom 3D flip animations */
+        .flip-card {
+            perspective: 1000px;
+        }
+        .flip-card-inner {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            text-align: center;
+            transition: transform 0.6s;
+            transform-style: preserve-3d;
+        }
+        .flip-card.flipped .flip-card-inner {
+            transform: rotateX(180deg);
+        }
+        .flip-card-front, .flip-card-back {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            backface-visibility: hidden;
+            border-radius: 1.5rem;
+        }
+        .flip-card-back {
+            transform: rotateX(180deg);
+        }
+        
+        /* Loading animation */
+        .loading-spinner {
+            border: 4px solid rgba(255, 255, 255, 0.3);
+            border-radius: 50%;
+            border-top: 4px solid white;
+            width: 48px;
+            height: 48px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        /* Slide animations */
+        .slide-in-right {
+            animation: slideInFromRight 0.3s ease-out;
+        }
+        .slide-in-left {
+            animation: slideInFromLeft 0.3s ease-out;
+        }
+        @keyframes slideInFromRight {
+            from { transform: translateX(20px); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+        @keyframes slideInFromLeft {
+            from { transform: translateX(-20px); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+        
+        /* Chinese font optimization */
+        .chinese-text {
+            font-family: 'Microsoft YaHei', 'PingFang TC', 'Hiragino Sans TC', 'Apple LiGothic Medium', 'Helvetica Neue', Arial, sans-serif;
+        }
+        
+        /* Button hover effects */
+        .btn-primary {
+            transition: all 0.3s ease;
+        }
+        .btn-primary:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 25px rgba(220, 38, 38, 0.3);
+        }
+        
+        /* Progress bar */
+        .progress-bar {
+            transition: width 0.3s ease;
+        }
+    </style>
+</head>
+<body>
+    <div id="app"></div>
+    
+    <script>
+        // App state management
+        let appState = {
+            mode: 'create', // 'create', 'loading', 'study'
+            topic: '',
+            flashcards: [],
+            currentIndex: 0,
+            flipped: false,
+            activeTab: 'describe',
+            animating: false,
+            studyStats: { correct: 0, total: 0, streak: 0 },
+            knownCards: new Set(),
+            startTime: null
+        };
+        
+        // Translations
+        const TRANSLATIONS = {
+            "createFlashcardsTitle": "Tạo thẻ học tiếng Trung",
+            "pasteTextTab": "Dán văn bản",
+            "describeTopicTab": "Mô tả chủ đề",
+            "describeTopicPlaceholder": "Mô tả chủ đề và Claude sẽ tạo chi tiết...\n\nvd: thủ đô các nước\nvd: sự kiện thú vị về Đài Loan",
+            "pasteTextPlaceholder": "Dán văn bản tiếng Trung của bạn ở đây...",
+            "generateFlashcardsButton": "Tạo thẻ học",
+            "generatingTitle": "Đang tạo bộ thẻ học của bạn...",
+            "generatingSubtitle": "Quá trình này có thể mất một chút thời gian...",
+            "flipInstruction": "Dùng ↑↓ hoặc click để lật thẻ",
+            "createNewFlashcardsLink": "Tạo thẻ học mới",
+            "loadDemoButton": "Xem thẻ demo",
+            "statsTitle": "Thống kê học tập",
+            "correctRate": "Tỷ lệ chính xác",
+            "currentStreak": "Chuỗi đúng hiện tại",
+            "totalStudied": "Tổng số thẻ đã học",
+            "markKnown": "Đã biết",
+            "markUnknown": "Chưa biết",
+            "resetProgress": "Đặt lại tiến trình"
+        };
+        
+        function t(key) {
+            return TRANSLATIONS[key] || key;
+        }
+        
+        // Local storage functions
+        function saveToStorage() {
+            localStorage.setItem('chineseFlashcards', JSON.stringify({
+                flashcards: appState.flashcards,
+                studyStats: appState.studyStats,
+                knownCards: Array.from(appState.knownCards)
+            }));
+        }
+        
+        function loadFromStorage() {
+            try {
+                const saved = localStorage.getItem('chineseFlashcards');
+                if (saved) {
+                    const data = JSON.parse(saved);
+                    if (data.flashcards && data.flashcards.length > 0) {
+                        appState.flashcards = data.flashcards;
+                        appState.studyStats = data.studyStats || { correct: 0, total: 0, streak: 0 };
+                        appState.knownCards = new Set(data.knownCards || []);
+                        if (data.flashcards.length > 0) {
+                            appState.mode = 'study';
+                        }
+                    }
+                }
+            } catch (e) {
+                console.error('Error loading from storage:', e);
+            }
+        }
+        
+        // API functions
+        async function generateFlashcards() {
+            if (!appState.topic.trim()) return;
+            
+            appState.mode = 'loading';
+            render();
+            
+            let prompt;
+            
+            if (appState.activeTab === 'paste') {
+                prompt = `Bạn là trợ lý học tiếng Trung cho người Việt Nam. Phân tích văn bản tiếng Trung được cung cấp và trích xuất các từ vựng, cụm từ hoặc khái niệm quan trọng có giá trị cho người Việt học tiếng Trung.
+
+Đây là văn bản tiếng Trung cần phân tích:
+<chinese_text>
+${appState.topic}
+</chinese_text>
+
+QUAN TRỌNG: Tất cả giải thích và bản dịch phải bằng tiếng Việt.
+
+Hướng dẫn tạo thẻ học tiếng Trung cho người Việt:
+1. Trích xuất 8-12 từ vựng, cụm từ hoặc khái niệm chính từ văn bản
+2. Đối với mỗi mục, cung cấp:
+   - Từ/cụm từ tiếng Trung (ưu tiên chữ phồn thể)
+   - Phiên âm pinyin có dấu thanh
+   - Bản dịch/giải thích tiếng Việt (BẮT BUỘC bằng tiếng Việt)
+   - Một câu ví dụ đơn giản bằng tiếng Trung kèm bản dịch tiếng Việt
+3. Tập trung vào từ vựng thực tế, hữu ích mà người học có thể áp dụng
+4. Bao gồm cả từ đơn và cụm từ/biểu thức thông dụng
+5. Tất cả giải thích PHẢI được viết bằng tiếng Việt
+
+Định dạng mỗi thẻ học:
+- Mặt trước: Từ/cụm từ tiếng Trung + pinyin
+- Mặt sau: Giải thích tiếng Việt + ví dụ tiếng Việt
+
+QUAN TRỌNG: Trả lời bằng tiếng Việt cho tất cả giải thích và bản dịch.
+
+Chỉ trả lời với một mảng JSON hợp lệ:
+[
+  {
+    "front": "Từ/cụm từ tiếng Trung\\n(pinyin có dấu thanh)",
+    "back": "Giải thích tiếng Việt\\nVí dụ: Câu ví dụ tiếng Trung - Bản dịch tiếng Việt"
+  }
+]
+
+KHÔNG bao gồm văn bản nào ngoài mảng JSON.`;
+            } else {
+                prompt = `Bạn là trợ lý học tiếng Trung cho người Việt Nam. Tạo thẻ học giáo dục cho người Việt học chủ đề: "${appState.topic}"
+
+QUAN TRỌNG: Tất cả giải thích và bản dịch phải bằng tiếng Việt.
+
+Tạo thẻ học giúp người Việt hiểu từ vựng, cụm từ, ngữ pháp hoặc khái niệm văn hóa tiếng Trung liên quan đến chủ đề này.
+
+Hướng dẫn:
+1. Tạo chính xác 10 thẻ học
+2. Bao gồm hỗn hợp từ vựng, cụm từ và biểu thức hữu ích
+3. Mỗi thẻ học phải có:
+   - Mặt trước: Từ/cụm từ tiếng Trung với pinyin (bao gồm dấu thanh)
+   - Mặt sau: Bản dịch tiếng Việt + bối cảnh văn hóa hoặc ghi chú sử dụng (BẮT BUỘC bằng tiếng Việt)
+4. Sử dụng chữ phồn thể (台灣正體字)
+5. Bao gồm các biểu thức thực tế, thường dùng
+6. Thêm câu ví dụ bằng tiếng Trung kèm bản dịch tiếng Việt
+7. Tập trung vào cách sử dụng tiếng Trung tự nhiên, chính thống
+8. TẤT CẢ giải thích và bản dịch PHẢI bằng tiếng Việt
+
+Định dạng:
+- Mặt trước: "Văn bản tiếng Trung\\n(pinyin)"
+- Mặt sau: "Giải thích tiếng Việt\\nVí dụ: Ví dụ tiếng Trung - Bản dịch tiếng Việt"
+
+QUAN TRỌNG: Viết tất cả giải thích, bản dịch và ghi chú văn hóa bằng tiếng Việt.
+
+Vui lòng chỉ trả lời với một mảng JSON hợp lệ:
+[
+  {
+    "front": "Từ/cụm từ tiếng Trung\\n(pinyin)",
+    "back": "Giải thích tiếng Việt\\nVí dụ: Ví dụ tiếng Trung - Bản dịch tiếng Việt"
+  }
+]`;
+            }
+            
+            try {
+                const response = await fetch("https://api.anthropic.com/v1/messages", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({
+                        model: "claude-sonnet-4-20250514",
+                        max_tokens: 2000,
+                        messages: [
+                            { role: "user", content: prompt }
+                        ]
+                    })
+                });
+
+                if (!response.ok) {
+                    throw new Error(`API request failed: ${response.status}`);
+                }
+
+                const data = await response.json();
+                let responseText = data.content[0].text;
+                
+                // Clean up any markdown formatting
+                responseText = responseText.replace(/```json\n?/g, "").replace(/```\n?/g, "").trim();
+                
+                const cards = JSON.parse(responseText);
+                
+                if (Array.isArray(cards) && cards.length > 0) {
+                    appState.flashcards = cards;
+                    appState.currentIndex = 0;
+                    appState.flipped = false;
+                    appState.mode = 'study';
+                    appState.startTime = new Date();
+                    saveToStorage();
+                    render();
+                } else {
+                    throw new Error('No flashcards generated');
+                }
+            } catch (error) {
+                console.error('Error generating flashcards:', error);
+                alert('Tạo thẻ học thất bại, vui lòng kiểm tra nội dung và thử lại.\n\nLỗi: ' + error.message);
+                appState.mode = 'create';
+                render();
+            }
+        }
+        
+        // Demo flashcards
+        function loadDemoCards() {
+            const demoCards = [
+                {
+                    "front": "你好\\n(nǐ hǎo)",
+                    "back": "Xin chào (lời chào hỏi phổ biến nhất)\\nVí dụ: 你好，很高興見到你！ - Xin chào, rất vui được gặp bạn!"
+                },
+                {
+                    "front": "謝謝\\n(xiè xiè)",
+                    "back": "Cảm ơn\\nVí dụ: 謝謝你的幫助。 - Cảm ơn sự giúp đỡ của bạn."
+                },
+                {
+                    "front": "對不起\\n(duì bù qǐ)",
+                    "back": "Xin lỗi / Tôi xin phép\\nVí dụ: 對不起，我遲到了。 - Xin lỗi, tôi đến muộn rồi."
+                },
+                {
+                    "front": "沒關係\\n(méi guān xì)",
+                    "back": "Không sao / Không có gì\\nVí dụ: 沒關係，下次注意就好。 - Không sao, lần sau chú ý là được."
+                },
+                {
+                    "front": "請問\\n(qǐng wèn)",
+                    "back": "Xin hỏi (dùng khi muốn hỏi điều gì đó)\\nVí dụ: 請問，廁所在哪裡？ - Xin hỏi, nhà vệ sinh ở đâu?"
+                },
+                {
+                    "front": "多少錢\\n(duō shǎo qián)",
+                    "back": "Bao nhiêu tiền\\nVí dụ: 這個多少錢？ - Cái này bao nhiêu tiền?"
+                },
+                {
+                    "front": "我不懂\\n(wǒ bù dǒng)",
+                    "back": "Tôi không hiểu\\nVí dụ: 對不起，我不懂中文。 - Xin lỗi, tôi không hiểu tiếng Trung."
+                },
+                {
+                    "front": "太貴了\\n(tài guì le)",
+                    "back": "Quá đắt rồi\\nVí dụ: 這個太貴了，有便宜一點的嗎？ - Cái này quá đắt, có cái nào rẻ hơn không?"
+                },
+                {
+                    "front": "很好吃\\n(hěn hào chī)",
+                    "back": "Rất ngon\\nVí dụ: 這個菜很好吃！ - Món này rất ngon!"
+                },
+                {
+                    "front": "再見\\n(zài jiàn)",
+                    "back": "Tạm biệt\\nVí dụ: 今天很開心，再見！ - Hôm nay rất vui, tạm biệt!"
+                }
+            ];
+            
+            appState.flashcards = demoCards;
+            appState.currentIndex = 0;
+            appState.flipped = false;
+            appState.mode = 'study';
+            appState.startTime = new Date();
+            saveToStorage();
+            render();
+        }
+        
+        // Study functions
+        function handleFlip() {
+            appState.flipped = !appState.flipped;
+            render();
+        }
+        
+        function handleNext() {
+            if (appState.currentIndex < appState.flashcards.length - 1 && !appState.animating) {
+                appState.animating = true;
+                appState.flipped = false;
+                appState.currentIndex++;
+                setTimeout(() => {
+                    appState.animating = false;
+                    render();
+                }, 300);
+                render();
+            }
+        }
+        
+        function handlePrevious() {
+            if (appState.currentIndex > 0 && !appState.animating) {
+                appState.animating = true;
+                appState.flipped = false;
+                appState.currentIndex--;
+                setTimeout(() => {
+                    appState.animating = false;
+                    render();
+                }, 300);
+                render();
+            }
+        }
+        
+        function markCard(known) {
+            const cardId = appState.currentIndex;
+            if (known) {
+                appState.knownCards.add(cardId);
+                appState.studyStats.correct++;
+                appState.studyStats.streak++;
+            } else {
+                appState.knownCards.delete(cardId);
+                appState.studyStats.streak = 0;
+            }
+            appState.studyStats.total++;
+            saveToStorage();
+            
+            // Auto advance to next card
+            setTimeout(() => {
+                if (appState.currentIndex < appState.flashcards.length - 1) {
+                    handleNext();
+                }
+            }, 500);
+        }
+        
+        function resetProgress() {
+            if (confirm('Bạn có chắc muốn đặt lại tất cả tiến trình học tập?')) {
+                appState.studyStats = { correct: 0, total: 0, streak: 0 };
+                appState.knownCards.clear();
+                appState.currentIndex = 0;
+                saveToStorage();
+                render();
+            }
+        }
+        
+        // Keyboard handling
+        function handleKeyPress(e) {
+            if (appState.mode === 'study') {
+                switch(e.key) {
+                    case 'ArrowLeft':
+                        e.preventDefault();
+                        handlePrevious();
+                        break;
+                    case 'ArrowRight':
+                        e.preventDefault();
+                        handleNext();
+                        break;
+                    case 'ArrowUp':
+                    case 'ArrowDown':
+                    case ' ':
+                        e.preventDefault();
+                        handleFlip();
+                        break;
+                    case '1':
+                        e.preventDefault();
+                        markCard(false);
+                        break;
+                    case '2':
+                        e.preventDefault();
+                        markCard(true);
+                        break;
+                }
+            }
+        }
+        
+        // Render functions
+        function renderCreateMode() {
+            return `
+                <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-red-600 via-orange-500 to-yellow-500">
+                    <div class="w-full max-w-lg p-8">
+                        <div class="text-center mb-8">
+                            <h1 class="text-white text-4xl font-bold mb-2">${t('createFlashcardsTitle')}</h1>
+                            <p class="text-white/80 text-lg">Công cụ học tiếng Trung thông minh cho người Việt</p>
+                        </div>
+                        
+                        <div class="flex justify-center mb-6">
+                            <div class="bg-white/20 p-0.5 rounded-full inline-flex">
+                                <button
+                                    onclick="appState.activeTab = 'paste'; render();"
+                                    class="px-6 py-2 rounded-full font-medium transition-all text-base ${appState.activeTab === 'paste' ? 'bg-white text-gray-700 shadow-md' : 'text-white hover:text-white/90'}"
+                                >
+                                    ${t('pasteTextTab')}
+                                </button>
+                                <button
+                                    onclick="appState.activeTab = 'describe'; render();"
+                                    class="px-6 py-2 rounded-full font-medium transition-all text-base ${appState.activeTab === 'describe' ? 'bg-white text-gray-700 shadow-md' : 'text-white hover:text-white/90'}"
+                                >
+                                    ${t('describeTopicTab')}
+                                </button>
+                            </div>
+                        </div>
+                        
+                        <div class="bg-white rounded-3xl p-8 shadow-lg">
+                            <textarea
+                                id="topicInput"
+                                placeholder="${appState.activeTab === 'describe' ? t('describeTopicPlaceholder') : t('pasteTextPlaceholder')}"
+                                class="w-full h-52 text-gray-900 placeholder-gray-400 resize-none focus:outline-none"
+                                style="font-size: 18px; line-height: 1.6;"
+                                oninput="appState.topic = this.value"
+                            >${appState.topic}</textarea>
+                        </div>
+                        
+                        <button
+                            onclick="generateFlashcards()"
+                            class="btn-primary w-full mt-6 py-4 font-medium rounded-full transition-colors text-lg ${!appState.topic.trim() ? 'bg-gray-400 text-gray-600 cursor-not-allowed' : 'bg-red-600 text-white hover:bg-red-700 shadow-lg hover:shadow-xl'}"
+                            ${!appState.topic.trim() ? 'disabled' : ''}
+                        >
+                            ${t('generateFlashcardsButton')}
+                        </button>
+                        
+                        <div class="mt-4 text-center">
+                            <button
+                                onclick="loadDemoCards()"
+                                class="text-white/80 hover:text-white transition-colors underline-offset-2 hover:underline text-sm"
+                            >
+                                ${t('loadDemoButton')}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+        
+        function renderLoadingMode() {
+            return `
+                <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-red-600 via-orange-500 to-yellow-500">
+                    <div class="text-center">
+                        <h1 class="text-white text-4xl font-medium mb-4">${t('generatingTitle')}</h1>
+                        <p class="text-white/80 mb-8">${t('generatingSubtitle')}</p>
+                        <div class="flex justify-center">
+                            <div class="loading-spinner"></div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+        
+        function renderStudyMode() {
+            const currentCard = appState.flashcards[appState.currentIndex];
+            const progress = ((appState.currentIndex + 1) / appState.flashcards.length * 100).toFixed(1);
+            const accuracy = appState.studyStats.total > 0 ? (appState.studyStats.correct / appState.studyStats.total * 100).toFixed(1) : 0;
+            const isKnown = appState.knownCards.has(appState.currentIndex);
+            
+            return `
+                <div class="min-h-screen flex flex-col bg-gradient-to-br from-red-600 via-orange-500 to-yellow-500">
+                    <!-- Header with stats -->
+                    <div class="p-6">
+                        <div class="max-w-4xl mx-auto">
+                            <div class="bg-white/20 backdrop-blur-sm rounded-2xl p-4">
+                                <div class="flex flex-wrap justify-between items-center gap-4">
+                                    <div class="text-white">
+                                        <div class="text-sm opacity-80">${t('statsTitle')}</div>
+                                        <div class="text-lg font-bold">${t('correctRate')}: ${accuracy}%</div>
+                                    </div>
+                                    <div class="text-white text-center">
+                                        <div class="text-sm opacity-80">${t('currentStreak')}</div>
+                                        <div class="text-lg font-bold">${appState.studyStats.streak}</div>
+                                    </div>
+                                    <div class="text-white text-center">
+                                        <div class="text-sm opacity-80">${t('totalStudied')}</div>
+                                        <div class="text-lg font-bold">${appState.studyStats.total}</div>
+                                    </div>
+                                    <button 
+                                        onclick="resetProgress()"
+                                        class="text-white/80 hover:text-white text-sm underline"
+                                    >
+                                        ${t('resetProgress')}
+                                    </button>
+                                </div>
+                                <!-- Progress bar -->
+                                <div class="mt-4">
+                                    <div class="flex justify-between text-white text-sm mb-1">
+                                        <span>Tiến trình</span>
+                                        <span>${appState.currentIndex + 1}/${appState.flashcards.length}</span>
+                                    </div>
+                                    <div class="w-full bg-white/20 rounded-full h-2">
+                                        <div class="progress-bar bg-white rounded-full h-2" style="width: ${progress}%"></div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- Main card area -->
+                    <div class="flex-1 flex items-center justify-center px-8">
+                        <div class="w-full max-w-2xl">
+                            <div class="flip-card ${appState.flipped ? 'flipped' : ''}" style="height: 400px;">
+                                <div class="flip-card-inner h-full">
+                                    <!-- Front of card -->
+                                    <div class="flip-card-front bg-gradient-to-br from-red-50 to-yellow-50 shadow-xl flex flex-col items-center justify-center p-8 border-2 border-red-200 cursor-pointer" onclick="handleFlip()">
+                                        <div class="text-center flex-1 flex items-center justify-center">
+                                            <div>
+                                                <div class="chinese-text text-4xl font-bold text-red-800 mb-4">
+                                                    ${currentCard.front.split('\\n')[0]}
+                                                </div>
+                                                ${currentCard.front.split('\\n')[1] ? `
+                                                    <div class="text-xl text-gray-600 font-mono">
+                                                        ${currentCard.front.split('\\n')[1].replace(/[()]/g, '')}
+                                                    </div>
+                                                ` : ''}
+                                                ${isKnown ? '<div class="mt-4 inline-block px-3 py-1 bg-green-100 text-green-800 rounded-full text-sm font-medium">✓ Đã biết</div>' : ''}
+                                            </div>
+                                        </div>
+                                        <p class="text-gray-500 text-sm">${t('flipInstruction')}</p>
+                                    </div>
+                                    
+                                    <!-- Back of card -->
+                                    <div class="flip-card-back bg-gradient-to-br from-blue-50 to-green-50 shadow-xl flex flex-col items-center justify-center p-8 border-2 border-blue-200 cursor-pointer" onclick="handleFlip()">
+                                        <div class="text-center max-w-md w-full flex-1 flex items-center justify-center">
+                                            <div class="space-y-4">
+                                                ${(() => {
+                                                    const backContent = currentCard.back;
+                                                    if (backContent.includes('Ví dụ:')) {
+                                                        const parts = backContent.split('Ví dụ:');
+                                                        let translation = parts[0].replace(/\\n/g, ' ').trim();
+                                                        let examplePart = parts[1] ? parts[1].trim() : '';
+                                                        
+                                                        let chineseExample = '';
+                                                        let vietnameseExample = '';
+                                                        
+                                                        if (examplePart) {
+                                                            const dashPatterns = [' - ', ' – ', ' — ', '–', '—', '-'];
+                                                            let foundDash = false;
+                                                            
+                                                            for (const dash of dashPatterns) {
+                                                                const dashIndex = examplePart.indexOf(dash);
+                                                                if (dashIndex !== -1) {
+                                                                    chineseExample = examplePart.substring(0, dashIndex).trim();
+                                                                    vietnameseExample = examplePart.substring(dashIndex + dash.length).trim();
+                                                                    foundDash = true;
+                                                                    break;
+                                                                }
+                                                            }
+                                                            
+                                                            if (!foundDash) {
+                                                                const match = examplePart.match(/^([^a-zA-Z]*[\\u4e00-\\u9fff][^a-zA-Z]*)\\s*(.*)$/);
+                                                                if (match) {
+                                                                    chineseExample = match[1].trim();
+                                                                    vietnameseExample = match[2].trim();
+                                                                } else {
+                                                                    chineseExample = examplePart;
+                                                                }
+                                                            }
+                                                        }
+                                                        
+                                                        return `
+                                                            <!-- Vietnamese Translation -->
+                                                            <div class="bg-blue-100 rounded-lg p-4 border-l-4 border-blue-500">
+                                                                <p class="text-blue-900 text-lg font-medium leading-relaxed">
+                                                                    ${translation}
+                                                                </p>
+                                                            </div>
+                                                            
+                                                            ${chineseExample ? `
+                                                            <!-- Chinese Example -->
+                                                            <div class="bg-green-100 rounded-lg p-4 border-l-4 border-green-500">
+                                                                <p class="text-green-800 text-sm font-bold mb-2 uppercase tracking-wide">
+                                                                    例句 (VÍ DỤ)
+                                                                </p>
+                                                                <p class="chinese-text text-green-900 text-lg font-medium">
+                                                                    ${chineseExample}
+                                                                </p>
+                                                            </div>
+                                                            ` : ''}
+                                                            
+                                                            ${vietnameseExample ? `
+                                                            <!-- Vietnamese Example Translation -->
+                                                            <div class="bg-orange-100 rounded-lg p-4 border-l-4 border-orange-500">
+                                                                <p class="text-orange-900 text-base italic leading-relaxed">
+                                                                    "${vietnameseExample}"
+                                                                </p>
+                                                            </div>
+                                                            ` : ''}
+                                                        `;
+                                                    } else {
+                                                        return `
+                                                            <div class="bg-blue-100 rounded-lg p-4 border-l-4 border-blue-500">
+                                                                <p class="text-blue-900 text-lg font-medium leading-relaxed">
+                                                                    ${backContent}
+                                                                </p>
+                                                            </div>
+                                                        `;
+                                                    }
+                                                })()}
+                                            </div>
+                                        </div>
+                                        
+                                        <!-- Knowledge buttons -->
+                                        <div class="flex gap-3 mt-4">
+                                            <button 
+                                                onclick="event.stopPropagation(); markCard(false);"
+                                                class="px-4 py-2 bg-red-500 text-white rounded-full text-sm hover:bg-red-600 transition-colors"
+                                            >
+                                                ${t('markUnknown')} (1)
+                                            </button>
+                                            <button 
+                                                onclick="event.stopPropagation(); markCard(true);"
+                                                class="px-4 py-2 bg-green-500 text-white rounded-full text-sm hover:bg-green-600 transition-colors"
+                                            >
+                                                ${t('markKnown')} (2)
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- Navigation controls -->
+                    <div class="p-6">
+                        <div class="max-w-2xl mx-auto">
+                            <div class="flex items-center justify-center gap-6">
+                                <button
+                                    onclick="handlePrevious()"
+                                    class="p-3 rounded-full transition-all ${appState.currentIndex === 0 ? 'bg-white/20 text-white/50 cursor-not-allowed' : 'bg-white/20 text-white hover:bg-white/30'}"
+                                    ${appState.currentIndex === 0 ? 'disabled' : ''}
+                                >
+                                    <i data-lucide="chevron-left" class="w-6 h-6"></i>
+                                </button>
+                                
+                                <div class="text-center">
+                                    <div class="text-white text-lg font-medium mb-1">
+                                        ${appState.currentIndex + 1} / ${appState.flashcards.length}
+                                    </div>
+                                    <div class="text-white/70 text-sm">
+                                        ←→ điều hướng | ↑↓ lật thẻ | 1/2 đánh giá
+                                    </div>
+                                </div>
+                                
+                                <button
+                                    onclick="handleNext()"
+                                    class="p-3 rounded-full transition-all ${appState.currentIndex === appState.flashcards.length - 1 ? 'bg-white/20 text-white/50 cursor-not-allowed' : 'bg-white/20 text-white hover:bg-white/30'}"
+                                    ${appState.currentIndex === appState.flashcards.length - 1 ? 'disabled' : ''}
+                                >
+                                    <i data-lucide="chevron-right" class="w-6 h-6"></i>
+                                </button>
+                            </div>
+                            
+                            <div class="text-center mt-6">
+                                <button
+                                    onclick="appState.mode = 'create'; appState.topic = ''; appState.flashcards = []; render();"
+                                    class="text-white/70 hover:text-white transition-colors underline-offset-2 hover:underline"
+                                >
+                                    ${t('createNewFlashcardsLink')}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+        
+        // Main render function
+        function render() {
+            const app = document.getElementById('app');
+            let content = '';
+            
+            switch(appState.mode) {
+                case 'create':
+                    content = renderCreateMode();
+                    break;
+                case 'loading':
+                    content = renderLoadingMode();
+                    break;
+                case 'study':
+                    content = renderStudyMode();
+                    break;
+                default:
+                    content = renderCreateMode();
+            }
+            
+            app.innerHTML = content;
+            
+            // Initialize Lucide icons
+            if (typeof lucide !== 'undefined') {
+                lucide.createIcons();
+            }
+        }
+        
+        // Initialize app
+        document.addEventListener('DOMContentLoaded', function() {
+            loadFromStorage();
+            render();
+            
+            // Add keyboard event listeners
+            document.addEventListener('keydown', handleKeyPress);
+            
+            // Add PWA capabilities
+            if ('serviceWorker' in navigator) {
+                window.addEventListener('load', function() {
+                    navigator.serviceWorker.register('/sw.js')
+                        .then(function(registration) {
+                            console.log('SW registered: ', registration);
+                        })
+                        .catch(function(registrationError) {
+                            console.log('SW registration failed: ', registrationError);
+                        });
+                });
+            }
+        });
+        
+        // Add install prompt for PWA
+        let deferredPrompt;
+        window.addEventListener('beforeinstallprompt', (e) => {
+            deferredPrompt = e;
+            // Show install button if needed
+        });
+    </script>
+    
+    <!-- Service Worker for PWA (optional) -->
+    <script>
+        // Create simple service worker content
+        const swContent = `
+            const CACHE_NAME = 'chinese-flashcards-v1';
+            const urlsToCache = [
+                '/',
+                '/index.html'
+            ];
+            
+            self.addEventListener('install', function(event) {
+                event.waitUntil(
+                    caches.open(CACHE_NAME)
+                        .then(function(cache) {
+                            return cache.addAll(urlsToCache);
+                        })
+                );
+            });
+            
+            self.addEventListener('fetch', function(event) {
+                event.respondWith(
+                    caches.match(event.request)
+                        .then(function(response) {
+                            if (response) {
+                                return response;
+                            }
+                            return fetch(event.request);
+                        }
+                    )
+                );
+            });
+        `;
+        
+        // Create and register service worker blob
+        const swBlob = new Blob([swContent], { type: 'application/javascript' });
+        const swUrl = URL.createObjectURL(swBlob);
+        
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register(swUrl);
+        }
+    </script>
+    
+    <!-- Manifest for PWA -->
+    <script>
+        const manifestData = {
+            "name": "中文學習卡",
+            "short_name": "中文學習卡",
+            "description": "專為越南學習者設計的智能中文學習工具",
+            "start_url": "/",
+            "display": "standalone",
+            "background_color": "#dc2626",
+            "theme_color": "#dc2626",
+            "icons": [
+                {
+                    "src": "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTkyIiBoZWlnaHQ9IjE5MiIgdmlld0JveD0iMCAwIDE5MiAxOTIiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxyZWN0IHdpZHRoPSIxOTIiIGhlaWdodD0iMTkyIiByeD0iMjQiIGZpbGw9IiNkYzI2MjYiLz4KPHR4dCB4PSI5NiIgeT0iMTA0IiBmaWxsPSJ3aGl0ZSIgZm9udC1zaXplPSI2NCIgZm9udC1mYW1pbHk9InNlcmlmIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7kuK08L3R4dD4KPC9zdmc+",
+                    "sizes": "192x192",
+                    "type": "image/svg+xml"
+                }
+            ]
+        };
+        
+        const manifestBlob = new Blob([JSON.stringify(manifestData)], { type: 'application/json' });
+        const manifestUrl = URL.createObjectURL(manifestBlob);
+        
+        const link = document.createElement('link');
+        link.rel = 'manifest';
+        link.href = manifestUrl;
+        document.head.appendChild(link);
+    </script>
+</body>
+</html>
